@@ -1,0 +1,11 @@
+# Forks: each has its own repository
+/labwc/
+/sfwbar/
+/swaybg/
+/fuzzel/
+
+# Throwaway test repo, its worktrees and the wlroots reference clone
+/trial/
+
+# Build output
+build/

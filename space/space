@@ -1,0 +1,66 @@
+#!/bin/sh
+# space: one labwc workspace per git worktree of the current repo.
+#
+# Run inside a git repo. For each worktree that has no space yet, create a
+# space named after its branch (or its directory if detached). Worktrees
+# that already have a space are left alone. Each space gets its worktree
+# as working directory, so programs started there (from keybinds or the
+# launcher) start in the worktree. No apps are opened: switch to a space
+# and start what you need there.
+#
+# Run from outside labwc (e.g. a host terminal), it starts a nested labwc
+# in the current directory, which runs this script again from inside.
+set -eu
+
+# Paths relative to this script, which lives in <workspace>/space/
+here=$(cd "$(dirname "$0")" && pwd)
+WSCTL=$here/build/wsctl
+LABWC=$here/../labwc/build/labwc
+
+# Fail here, before starting labwc, if this is not a git repo
+git rev-parse --show-toplevel >/dev/null
+
+# labwc sets LABWC_PID for everything it starts. labwc's -s does no tilde
+# or variable expansion but splits arguments like a shell, so the
+# script's absolute path goes in single quotes. --fresh (an argument, not
+# an env var, so later runs from inside the session don't inherit it)
+# tells the inner run that labwc just started.
+if [ -z "${LABWC_PID:-}" ]; then
+	exec "$LABWC" -s "'$here/space' --fresh"
+fi
+fresh=0
+if [ "${1:-}" = --fresh ]; then
+	fresh=1
+fi
+
+# No pipe here, so set -e stops the script if wsctl fails
+existing=$("$WSCTL" list)
+
+# Porcelain output: one block per worktree, blocks end with a blank line.
+# The extra echo makes sure the last block is closed too.
+path= name= bare=0
+{ git worktree list --porcelain; echo; } | while read -r key value; do
+	case $key in
+	worktree) path=$value; name=$(basename "$value") ;;
+	branch) name=${value#refs/heads/} ;;
+	bare) bare=1 ;;
+	"")
+		if [ -n "$path" ] && [ "$bare" = 0 ]; then
+			if printf '%s\n' "$existing" | cut -c3- | grep -qxF -- "$name"; then
+				echo "space: '$name' already exists, skipping"
+			else
+				echo "space: creating '$name' for $path"
+				"$WSCTL" create "$name" "$path"
+			fi
+		fi
+		path= name= bare=0
+		;;
+	esac
+done
+
+# In a session we just started, the fixed "home" space from rc.xml.dev
+# duplicates the main worktree's space (same directory), so remove it.
+# labwc then switches to the first remaining space: the main worktree.
+if [ "$fresh" = 1 ]; then
+	"$WSCTL" remove home
+fi
